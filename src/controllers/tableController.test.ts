@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
-import { deleteTableZone, getTables } from './tableController';
+import { createTable, deleteTableZone, getTables, reorderTables } from './tableController';
 
 const {
   countTables,
@@ -9,7 +9,13 @@ const {
   findReservations,
   findZoneById,
   findZoneByIdAndDelete,
+  bulkWriteTables,
+  createTableDoc,
+  findLastTable,
 } = vi.hoisted(() => ({
+  bulkWriteTables: vi.fn(),
+  createTableDoc: vi.fn(),
+  findLastTable: vi.fn(),
   countTables: vi.fn(),
   findTables: vi.fn(),
   findOrders: vi.fn(),
@@ -22,6 +28,9 @@ vi.mock('../models/Table', () => ({
   default: {
     countDocuments: countTables,
     find: findTables,
+    bulkWrite: bulkWriteTables,
+    create: createTableDoc,
+    findOne: findLastTable,
   },
 }));
 
@@ -75,9 +84,11 @@ describe('getTables', () => {
   it('checks reservations for the selected date and time', async () => {
     const tableQuery = {
       sort: vi.fn(),
+      collation: vi.fn(),
       lean: vi.fn().mockResolvedValue([]),
     };
     tableQuery.sort.mockReturnValue(tableQuery);
+    tableQuery.collation.mockReturnValue(tableQuery);
     const emptyRelatedQuery = {
       select: vi.fn(),
       lean: vi.fn().mockResolvedValue([]),
@@ -96,5 +107,34 @@ describe('getTables', () => {
       timeSlot: '19:00',
     }));
     expect(response.json).toHaveBeenCalledWith([]);
+  });
+});
+
+describe('orden de las mesas', () => {
+  const a = '69bcc02b642b203b179ce936';
+  const b = '69bcc02b642b203b179ce937';
+
+  it('guarda la posición de cada mesa según la lista recibida', async () => {
+    bulkWriteTables.mockResolvedValue({});
+    await reorderTables({ body: { ids: [b, a] } } as unknown as Request, responseMock());
+    expect(bulkWriteTables).toHaveBeenCalledWith([
+      { updateOne: { filter: { _id: b }, update: { orden: 0 } } },
+      { updateOne: { filter: { _id: a }, update: { orden: 1 } } },
+    ]);
+  });
+
+  it('rechaza una lista inválida sin escribir', async () => {
+    bulkWriteTables.mockReset();
+    const response = responseMock();
+    await reorderTables({ body: { ids: ['x'] } } as unknown as Request, response);
+    expect(response.status).toHaveBeenCalledWith(422);
+    expect(bulkWriteTables).not.toHaveBeenCalled();
+  });
+
+  it('una mesa nueva queda al final', async () => {
+    findLastTable.mockReturnValue({ sort: () => ({ lean: () => Promise.resolve({ orden: 4 }) }) });
+    createTableDoc.mockResolvedValue({});
+    await createTable({ body: { name: 'Mesa 9' } } as unknown as Request, responseMock());
+    expect(createTableDoc).toHaveBeenCalledWith({ name: 'Mesa 9', orden: 5 });
   });
 });

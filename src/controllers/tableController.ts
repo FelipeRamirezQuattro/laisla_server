@@ -1,9 +1,11 @@
 import { Request, Response } from 'express';
+import { isValidObjectId } from 'mongoose';
 import Table from '../models/Table';
 import TableZone, { DEFAULT_TABLE_ZONES } from '../models/TableZone';
 import Order from '../models/Order';
 import Reservation from '../models/Reservation';
 import { localEndOfDay, localStartOfDay, parseLocalDateInput } from '../utils/timezone';
+import { orderDayFilter } from '../utils/orderDay';
 
 function zoneValueFromLabel(label: string): string {
   return label
@@ -110,7 +112,11 @@ export async function getTables(req: Request, res: Response): Promise<void> {
     const filter: Record<string, unknown> = {};
     if (zone) filter.zone = zone;
     if (status) filter.status = status;
-    const tables = await Table.find(filter).sort({ name: 1 }).lean();
+    const tables = await Table.find(filter)
+      .sort({ orden: 1, name: 1 })
+      // "Mesa 2" antes que "Mesa 10" mientras nadie las haya ordenado a mano.
+      .collation({ locale: 'es', numericOrdering: true })
+      .lean();
     if (!date) {
       res.json(tables);
       return;
@@ -123,10 +129,7 @@ export async function getTables(req: Request, res: Response): Promise<void> {
       Order.find({
         tableId: { $ne: null },
         status: { $nin: ['billed', 'cancelled'] },
-        $or: [
-          { serviceDate: { $gte: start, $lte: end } },
-          { serviceDate: { $exists: false }, createdAt: { $gte: start, $lte: end } },
-        ],
+        ...orderDayFilter(date.slice(0, 10)),
       }).select('_id tableId').lean(),
       Reservation.find({
         tableId: { $ne: null },
@@ -163,10 +166,25 @@ export async function getTable(req: Request, res: Response): Promise<void> {
 
 export async function createTable(req: Request, res: Response): Promise<void> {
   try {
-    const table = await Table.create(req.body);
+    const last = await Table.findOne().sort({ orden: -1 }).lean();
+    const table = await Table.create({ ...req.body, orden: (last?.orden ?? 0) + 1 });
     res.status(201).json(table);
   } catch {
     res.status(500).json({ error: 'Error al crear mesa' });
+  }
+}
+
+export async function reorderTables(req: Request, res: Response): Promise<void> {
+  try {
+    const ids: unknown = req.body.ids;
+    if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === 'string' && isValidObjectId(id))) {
+      res.status(422).json({ error: 'Lista de mesas inválida' });
+      return;
+    }
+    await Table.bulkWrite(ids.map((id: string, orden) => ({ updateOne: { filter: { _id: id }, update: { orden } } })));
+    res.json({ updated: ids.length });
+  } catch {
+    res.status(500).json({ error: 'Error al ordenar las mesas' });
   }
 }
 

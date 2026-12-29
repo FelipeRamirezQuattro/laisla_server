@@ -6,6 +6,7 @@ export interface ITable extends Document {
   zone: string;
   status: 'available' | 'occupied' | 'reserved';
   currentOrderId?: mongoose.Types.ObjectId;
+  orden: number;
   createdAt: Date;
 }
 
@@ -24,6 +25,7 @@ const tableSchema = new Schema<ITable>(
       default: 'available',
     },
     currentOrderId: { type: Schema.Types.ObjectId, ref: 'Order', default: null },
+    orden: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

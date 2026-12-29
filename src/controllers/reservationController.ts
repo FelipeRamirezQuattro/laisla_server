@@ -4,6 +4,7 @@ import Table from '../models/Table';
 import Order from '../models/Order';
 import { sendReservationReceivedEmail, sendReservationConfirmedEmail } from '../services/emailService';
 import { localEndOfDay, localStartOfDay, parseLocalDateInput } from '../utils/timezone';
+import { orderDayFilter } from '../utils/orderDay';
 
 function getPagination(query: Record<string, string | string[] | undefined>) {
   const page = parseInt(String(query.page || '1'), 10);
@@ -65,10 +66,7 @@ export async function createAdminReservation(req: Request, res: Response): Promi
         Order.findOne({
           tableId,
           status: { $nin: ['billed', 'cancelled'] },
-          $or: [
-            { serviceDate: { $gte: start, $lte: end } },
-            { serviceDate: { $exists: false }, createdAt: { $gte: start, $lte: end } },
-          ],
+          ...orderDayFilter(reservationDate.toISOString().slice(0, 10)),
         }).lean(),
         Reservation.findOne({
           tableId,
@@ -148,10 +146,7 @@ async function tableIsAvailable(tableId: string, reservation: any): Promise<bool
     Order.findOne({
       tableId,
       status: { $nin: ['billed', 'cancelled'] },
-      $or: [
-        { serviceDate: { $gte: start, $lte: end } },
-        { serviceDate: { $exists: false }, createdAt: { $gte: start, $lte: end } },
-      ],
+      ...orderDayFilter(reservation.date.toISOString().slice(0, 10)),
     }).lean(),
     Reservation.findOne({
       _id: { $ne: reservation._id },

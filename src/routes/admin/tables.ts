@@ -11,6 +11,7 @@ import {
   deleteTable,
   releaseTable,
   releaseAllTables,
+  reorderTables,
 } from '../../controllers/tableController';
 import { tableValidators, handleValidationErrors } from '../../middleware/validators';
 
@@ -22,6 +23,7 @@ router.put('/zones/:id', updateTableZone);
 router.delete('/zones/:id', deleteTableZone);
 router.get('/', getTables);
 router.patch('/release-all', releaseAllTables);
+router.patch('/reorder', reorderTables);
 router.get('/:id', getTable);
 router.post('/', tableValidators, handleValidationErrors, createTable);
 router.put('/:id', updateTable);

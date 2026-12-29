@@ -87,4 +87,19 @@ describe('createAdminReservation', () => {
     }));
     expect(response.status).toHaveBeenCalledWith(201);
   });
+
+  it('busca el pedido abierto por la fecha tal como se guarda (medianoche UTC)', async () => {
+    findTableById.mockReturnValue(leanResult({ _id: 'table-1' }));
+    findOrder.mockReturnValue(leanResult({ _id: 'order-1' }));
+    findReservation.mockReturnValue(leanResult(null));
+    const response = responseMock();
+
+    await createAdminReservation({
+      body: { tableId: 'table-1', clientName: 'QA', date: '2026-09-29' },
+    } as Request, response);
+
+    const range = findOrder.mock.calls[0][0].$or[0].serviceDate;
+    expect(range.$gte).toEqual(new Date('2026-09-29'));
+    expect(response.status).toHaveBeenCalledWith(409);
+  });
 });
