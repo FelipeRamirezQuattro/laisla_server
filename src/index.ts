@@ -51,6 +51,9 @@ import publicReservationRoutes from "./routes/public/reservations";
 import publicEventBookingRoutes from "./routes/public/eventBookings";
 import publicDinnerRoutes from "./routes/public/dinnerRegistrations";
 import publicMenuRoutes from "./routes/public/menu";
+import publicImageRoutes from "./routes/public/images";
+import imageRoutes from "./routes/admin/images";
+import menuImageRoutes from "./routes/admin/menuImages";
 import publicNewsletterRoutes from "./routes/public/newsletter";
 import publicGmailRoutes from "./routes/public/gmail";
 import { applyTimezonePlugin } from "./utils/timezone";
@@ -106,6 +109,9 @@ function mountApiRoutes(basePath: string) {
   app.use(`${basePath}/admin/newsletters`, authMiddleware, requireRole('admin', 'superadmin'), newslettersRoutes);
   app.use(`${basePath}/admin/gmail`, authMiddleware, gmailRoutes);
 
+  app.use(`${basePath}/admin/images`, authMiddleware, imageRoutes);
+  app.use(`${basePath}/admin/menu-images`, authMiddleware, menuImageRoutes);
+
   // Cost module
   app.use(`${basePath}/admin/labor-overhead-params`, authMiddleware, requireRole('admin', 'superadmin'), laborOverheadRoutes);
   app.use(`${basePath}/admin/workers`, authMiddleware, requireRole('admin', 'superadmin'), workersRoutes);
@@ -130,6 +136,7 @@ function mountApiRoutes(basePath: string) {
   // Public routes
   app.use(`${basePath}/public/events`, publicEventRoutes);
   app.use(`${basePath}/public/menu`, publicMenuRoutes);
+  app.use(`${basePath}/public/images`, publicImageRoutes);
   app.use(`${basePath}/public/reservations`, publicReservationRoutes);
   app.use(`${basePath}/public/newsletter`, publicNewsletterRoutes);
   app.use(`${basePath}/public/gmail`, publicGmailRoutes);

@@ -1,21 +1,13 @@
 import { Router } from 'express';
-import Recipe from '../../costs/models/Recipe';
-import RecipeCategory from '../../costs/models/RecipeCategory';
+import { listMenuImages } from '../../utils/siteMenu';
 
 const router = Router();
 
+// La carta son solo imágenes: ningún producto ni receta sale por esta ruta.
 router.get('/', async (_req, res) => {
   try {
-    const [recipes, categories] = await Promise.all([
-      Recipe.find({
-        active: true,
-        isProduct: true,
-        isSubRecipe: false,
-      }).sort({ category: 1, name: 1 }).lean(),
-      RecipeCategory.find().sort({ orden: 1, label: 1 }).lean(),
-    ]);
-
-    res.json({ recipes, categories });
+    // recipes y categories van vacíos porque el sitio publicado antes de este cambio los lee.
+    res.json({ recipes: [], categories: [], images: await listMenuImages() });
   } catch {
     res.status(500).json({ error: 'Error al obtener menú público' });
   }
