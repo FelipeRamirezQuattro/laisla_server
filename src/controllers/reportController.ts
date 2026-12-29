@@ -7,6 +7,8 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { getBilledOrderMatch } from '../utils/orderQueries';
 import Recipe from '../costs/models/Recipe';
 import { buildSalesTrends, listDates } from '../utils/salesTrends';
+import { buildMonthlySeries, lastMonths, summarizeVolume } from '../utils/ordersSummary';
+import { monthLabel, monthRange } from '../costs/services/MonthlyBaselineService';
 import { buildWeeklyRecipeReport, buildWeeks, windowStart, type TotalRow, type WeeklyRow } from '../utils/weeklyRecipeReport';
 
 export async function getSalesReport(req: Request, res: Response): Promise<void> {
@@ -14,8 +16,8 @@ export async function getSalesReport(req: Request, res: Response): Promise<void>
     const { dateFrom, dateTo } = req.query as Record<string, string>;
 
     const matchStage = getBilledOrderMatch({
-      start: dateFrom ? localStartOfDay(new Date(dateFrom)) : undefined,
-      end: dateTo ? localEndOfDay(new Date(dateTo)) : undefined,
+      start: dateFrom ? localStartOfDay(parseLocalDateInput(dateFrom)) : undefined,
+      end: dateTo ? localEndOfDay(parseLocalDateInput(dateTo)) : undefined,
     });
 
     const orders = await Order.find(matchStage).populate('items.productId', 'category');
@@ -63,8 +65,8 @@ export async function getProductsReport(req: Request, res: Response): Promise<vo
     const { dateFrom, dateTo } = req.query as Record<string, string>;
 
     const matchStage = getBilledOrderMatch({
-      start: dateFrom ? localStartOfDay(new Date(dateFrom)) : undefined,
-      end: dateTo ? localEndOfDay(new Date(dateTo)) : undefined,
+      start: dateFrom ? localStartOfDay(parseLocalDateInput(dateFrom)) : undefined,
+      end: dateTo ? localEndOfDay(parseLocalDateInput(dateTo)) : undefined,
     });
 
     const result = await Order.aggregate([
@@ -264,5 +266,68 @@ export async function getSalesTrendsReport(req: Request, res: Response): Promise
     });
   } catch (err) {
     res.status(500).json({ error: 'Error al generar la tendencia de ventas', details: String(err) });
+  }
+}
+
+// Pedidos, unidades, productos por pedido y ticket promedio: del rango pedido y de los últimos meses.
+export async function getOrdersSummaryReport(req: Request, res: Response): Promise<void> {
+  try {
+    const { dateFrom, dateTo } = req.query as Record<string, string>;
+    const months = Math.min(24, Math.max(1, Math.floor(Number(req.query.months) || 6)));
+
+    // Pedidos facturados con al menos una unidad vendida (cortesías excluidas); mismas unidades que Parámetros.
+    const perOrder = (match: Record<string, unknown>) => [
+      { $match: match },
+      {
+        $project: {
+          closedAt: 1,
+          total: 1,
+          units: {
+            $sum: {
+              $map: { input: '$items', as: 'i', in: { $cond: [{ $eq: ['$$i.complimentary', true] }, 0, '$$i.quantity'] } },
+            },
+          },
+        },
+      },
+      { $match: { units: { $gt: 0 } } },
+    ];
+
+    const monthList = lastMonths(new Date(), months);
+    const rangeMatch = getBilledOrderMatch({
+      start: dateFrom ? localStartOfDay(parseLocalDateInput(dateFrom)) : undefined,
+      end: dateTo ? localEndOfDay(parseLocalDateInput(dateTo)) : undefined,
+    });
+    const monthsMatch = getBilledOrderMatch({
+      start: monthRange(monthList[0]).start,
+      end: monthRange(monthList[monthList.length - 1]).end,
+    });
+
+    const [rangeRows, monthRows] = await Promise.all([
+      Order.aggregate<{ orders: number; units: number; revenue: number }>([
+        ...perOrder(rangeMatch),
+        { $group: { _id: null, orders: { $sum: 1 }, units: { $sum: '$units' }, revenue: { $sum: '$total' } } },
+      ]),
+      Order.aggregate<{ _id: string; orders: number; units: number; revenue: number }>([
+        ...perOrder(monthsMatch),
+        {
+          $group: {
+            _id: { $dateToString: { format: '%Y-%m', date: '$closedAt', timezone: TZ } },
+            orders: { $sum: 1 },
+            units: { $sum: '$units' },
+            revenue: { $sum: '$total' },
+          },
+        },
+      ]),
+    ]);
+
+    res.json({
+      range: summarizeVolume(rangeRows[0]),
+      monthly: buildMonthlySeries(
+        monthList,
+        monthRows.map((r) => ({ month: r._id, orders: r.orders, units: r.units, revenue: r.revenue }))
+      ).map((row) => ({ ...row, label: monthLabel(row.month) })),
+    });
+  } catch {
+    res.status(500).json({ error: 'Error al generar reporte de pedidos' });
   }
 }
