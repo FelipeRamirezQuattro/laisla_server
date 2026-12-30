@@ -2,11 +2,17 @@ import { Request, Response } from 'express';
 import DinnerGuest from '../models/DinnerGuest';
 import EventBooking from '../models/EventBooking';
 import Event from '../models/Event';
+import { BOOKING_CLOSED_MESSAGE, bookingClosed } from '../utils/eventStart';
 
 export async function registerDinnerGuest(req: Request, res: Response): Promise<void> {
   try {
     const event = await Event.findById(req.body.eventId);
     if (!event) { res.status(404).json({ error: 'Evento no encontrado' }); return; }
+
+    if (bookingClosed(event)) {
+      res.status(400).json({ error: BOOKING_CLOSED_MESSAGE });
+      return;
+    }
 
     if (event.currentRegistrations >= event.maxCapacity) {
       res.status(400).json({ error: 'El evento está lleno' });
@@ -32,6 +38,11 @@ export async function bookEventSpot(req: Request, res: Response): Promise<void> 
 
     if (!event.isPublished) {
       res.status(400).json({ error: 'Este evento no está disponible' });
+      return;
+    }
+
+    if (bookingClosed(event)) {
+      res.status(400).json({ error: BOOKING_CLOSED_MESSAGE });
       return;
     }
 
