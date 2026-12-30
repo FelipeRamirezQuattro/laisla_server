@@ -54,6 +54,7 @@ import publicMenuRoutes from "./routes/public/menu";
 import publicImageRoutes from "./routes/public/images";
 import imageRoutes from "./routes/admin/images";
 import menuImageRoutes from "./routes/admin/menuImages";
+import promotionRoutes from "./routes/admin/promotions";
 import publicNewsletterRoutes from "./routes/public/newsletter";
 import publicGmailRoutes from "./routes/public/gmail";
 import { applyTimezonePlugin } from "./utils/timezone";
@@ -111,6 +112,7 @@ function mountApiRoutes(basePath: string) {
 
   app.use(`${basePath}/admin/images`, authMiddleware, imageRoutes);
   app.use(`${basePath}/admin/menu-images`, authMiddleware, menuImageRoutes);
+  app.use(`${basePath}/admin/promotions`, authMiddleware, promotionRoutes);
 
   // Cost module
   app.use(`${basePath}/admin/labor-overhead-params`, authMiddleware, requireRole('admin', 'superadmin'), laborOverheadRoutes);

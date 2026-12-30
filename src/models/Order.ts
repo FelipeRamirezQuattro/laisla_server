@@ -1,4 +1,6 @@
 import mongoose, { Document, Schema } from 'mongoose';
+import type { AppliedPromotion, UsedUnits } from '../utils/promotions/engine';
+import { promoBenefitSchema, promoGroupSchema } from './Promotion';
 
 export interface IOrderItem {
   productId: mongoose.Types.ObjectId;
@@ -15,6 +17,14 @@ export interface IOrderItem {
   originalTaxAmount?: number;
   complimentaryReason?: string;
   complimentaryBy?: mongoose.Types.ObjectId;
+  discountAmount?: number;
+}
+
+export interface IExcludedPromotion {
+  promotionId: string;
+  name: string;
+  by: mongoose.Types.ObjectId;
+  at: Date;
 }
 
 export interface IOrderStatusHistory {
@@ -35,6 +45,8 @@ export interface IOrder extends Document {
   clientId?: mongoose.Types.ObjectId;
   items: IOrderItem[];
   status: 'pending' | 'in-progress' | 'ready' | 'delivered' | 'billed' | 'cancelled';
+  promotions: AppliedPromotion[];
+  excludedPromotions: IExcludedPromotion[];
   subtotal: number;
   total: number;
   paymentMethod?: 'cash' | 'card' | 'transfer' | 'nequi' | 'mixed';
@@ -70,6 +82,40 @@ const orderItemSchema = new Schema<IOrderItem>(
     originalTaxAmount: { type: Number, min: 0 },
     complimentaryReason: { type: String },
     complimentaryBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    discountAmount: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
+const usedUnitsSchema = new Schema<UsedUnits>(
+  {
+    recipeId: { type: String, required: true },
+    variantSize: { type: String, default: '' }, // '' = sin tamaño
+    quantity: { type: Number, required: true, min: 1 },
+  },
+  { _id: false }
+);
+
+// Copia completa de la promoción aplicada: el pedido la conserva aunque cambie o se borre.
+const appliedPromotionSchema = new Schema<AppliedPromotion>(
+  {
+    promotionId: { type: String, required: true },
+    name: { type: String, required: true },
+    groups: { type: [promoGroupSchema], required: true },
+    benefit: { type: promoBenefitSchema, required: true },
+    times: { type: Number, required: true, min: 1 },
+    amount: { type: Number, required: true, min: 0 },
+    units: { type: [usedUnitsSchema], required: true },
+  },
+  { _id: false }
+);
+
+const excludedPromotionSchema = new Schema<IExcludedPromotion>(
+  {
+    promotionId: { type: String, required: true },
+    name: { type: String, required: true },
+    by: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    at: { type: Date, default: () => new Date() },
   },
   { _id: false }
 );
@@ -107,6 +153,8 @@ const orderSchema = new Schema<IOrder>(
       enum: ['pending', 'in-progress', 'ready', 'delivered', 'billed', 'cancelled'],
       default: 'pending',
     },
+    promotions: { type: [appliedPromotionSchema], default: [] },
+    excludedPromotions: { type: [excludedPromotionSchema], default: [] },
     subtotal: { type: Number, default: 0 },
     total: { type: Number, default: 0 },
     paymentMethod: { type: String, enum: ['cash', 'card', 'transfer', 'nequi', 'mixed'], default: null },
