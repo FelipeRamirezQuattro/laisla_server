@@ -96,3 +96,24 @@ it('con demasiadas combinaciones usa la voraz', () => {
   const r = run(ids.map((id) => line(id, 1, 10000)), [par]);
   expect(r.total).toBe(7 * 15000 + 10000);
 });
+it('reconstruir no pierde aplicaciones con grupos traslapados', () => {
+  const rule = { ...fixed('par', 0, [1, 'a', 'b'], [1, 'b']), benefit: { type: 'percent' as const, value: 20 } };
+  const items = [line('a', 2, 5000), line('b', 2, 10000)];
+  const first = run(items, [rule]);
+  expect([first.total, first.applied[0].times]).toEqual([24000, 2]);
+  const again = run(items, [], first.applied);
+  expect([again.total, again.applied[0].times]).toEqual([24000, 2]);
+});
+describe('cambio de una unidad por otra elegible', () => {
+  const rule = fixed('combo', 15000, [1, 'cafe'], [1, 'torta', 'torta2']);
+  const swapped = [line('cafe', 1, 7000), line('torta2', 1, 12000)];
+  const first = () => run([line('cafe', 1, 7000), line('torta', 1, 12000)], [rule]).applied;
+
+  it('con la promo vencida no hay descuento', () => {
+    const r = run(swapped, [], first());
+    expect([r.applied, r.total]).toEqual([[], 19000]);
+  });
+  it('con la promo activa lo obtiene por las reglas vigentes', () => {
+    expect(run(swapped, [rule], first()).total).toBe(15000);
+  });
+});

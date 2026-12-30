@@ -18,6 +18,11 @@ const MAX_STATES = 20000;
 interface Kind { recipeId: string; variantSize: string; price: number; lines: number[] }
 /** Una aplicación posible de una promoción: cuántas unidades toma de cada tipo. */
 interface Bundle { rule: PromoRule; take: number[]; saving: number }
+/**
+ * Candidata de la búsqueda. `cost` empieza con las unidades por tipo y puede traer topes
+ * adicionales; `score` se compara en orden (el primer valor manda).
+ */
+interface Option { bundle: Bundle; cost: number[]; score: number[] }
 
 const unitKey = (recipeId: string, variantSize?: string) => `${recipeId}|${variantSize || ''}`;
 
@@ -30,6 +35,11 @@ const ruleKey = ({ promotionId, groups, benefit }: PromoRule) =>
   ]);
 
 const fits = (take: number[], counts: number[]) => take.every((n, k) => n <= counts[k]);
+
+const compare = (a: number[], b: number[]) => {
+  const i = a.findIndex((n, j) => n !== b[j]);
+  return i < 0 ? 0 : a[i] - b[i];
+};
 
 const consume = (counts: number[], take: number[]) => take.forEach((n, k) => { counts[k] -= n; });
 
@@ -72,90 +82,75 @@ function bundlesFor(rule: PromoRule, kinds: Kind[], counts: number[]): Bundle[] 
   });
 }
 
-/** Reconstruye lo ya aplicado: primero con sus mismas unidades, luego completa con otras. */
-function rebuildLocked(locked: AppliedPromotion[], kinds: Kind[], counts: number[]): Bundle[] {
-  const chosen: Bundle[] = [];
-  const state = locked.map((rule) => ({
-    rule,
-    times: rule.times,
-    preferred: new Map(rule.units.map((u) => [unitKey(String(u.recipeId), u.variantSize), u.quantity])),
-  }));
-
-  for (const onlyPreferred of [true, false]) {
-    for (const entry of state) {
-      while (entry.times > 0) {
-        let best: { bundle: Bundle; used: Map<string, number>; score: number } | undefined;
-        for (const bundle of bundlesFor(entry.rule, kinds, counts)) {
-          const used = new Map<string, number>();
-          let score = 0;
-          let total = 0;
-          bundle.take.forEach((n, k) => {
-            if (!n) return;
-            const key = unitKey(kinds[k].recipeId, kinds[k].variantSize);
-            const hit = Math.min(n, (entry.preferred.get(key) ?? 0) - (used.get(key) ?? 0));
-            used.set(key, (used.get(key) ?? 0) + hit);
-            score += hit;
-            total += n;
-          });
-          if (onlyPreferred && score < total) continue;
-          if (!best || score > best.score || (score === best.score && bundle.saving > best.bundle.saving)) {
-            best = { bundle, used, score };
-          }
-        }
-        if (!best) break;
-        best.used.forEach((n, key) => entry.preferred.set(key, (entry.preferred.get(key) ?? 0) - n));
-        consume(counts, best.bundle.take);
-        chosen.push(best.bundle);
-        entry.times--;
-      }
-    }
-  }
-  return chosen;
-}
-
-/** Combinación de mayor ahorro total; voraz si hay demasiados estados. */
-function bestCombination(bundles: Bundle[], counts: number[]): Bundle[] {
-  const states = counts.reduce(
-    (acc, n, k) => (bundles.some((b) => b.take[k]) ? acc * (n + 1) : acc), 1);
+/**
+ * Mejor conjunto de candidatas según `score`; voraz si hay demasiados estados.
+ * `left` empieza con las unidades de cada uno de los `kindCount` tipos.
+ */
+function bestCombination(options: Option[], left: number[], kindCount: number): Bundle[] {
+  const byKind = left.slice(0, kindCount).map((_, k) => options.filter((o) => o.cost[k]));
+  const states = byKind.reduce((acc, list, k) => (list.length ? acc * (left[k] + 1) : acc), 1);
+  const zero = options[0]?.score.map(() => 0) ?? [];
 
   if (states > MAX_STATES) {
-    const left = [...counts];
+    const rest = [...left];
     const chosen: Bundle[] = [];
-    for (const bundle of [...bundles].sort((a, b) => b.saving - a.saving)) {
-      while (fits(bundle.take, left)) {
-        consume(left, bundle.take);
-        chosen.push(bundle);
+    for (const option of [...options].sort((a, b) => compare(b.score, a.score))) {
+      while (fits(option.cost, rest)) {
+        consume(rest, option.cost);
+        chosen.push(option.bundle);
       }
     }
     return chosen;
   }
 
-  const byKind = counts.map((_, k) => bundles.filter((b) => b.take[k]));
-  const memo = new Map<string, { saving: number; chosen: Bundle[] }>();
-  const search = (left: number[]): { saving: number; chosen: Bundle[] } => {
-    const first = left.findIndex((n, k) => n > 0 && byKind[k].length > 0);
-    if (first < 0) return { saving: 0, chosen: [] };
-    const key = left.join(',');
+  type Result = { score: number[]; chosen: Bundle[] };
+  const memo = new Map<string, Result>();
+  const search = (current: number[]): Result => {
+    const first = byKind.findIndex((list, k) => current[k] > 0 && list.length > 0);
+    if (first < 0) return { score: zero, chosen: [] };
+    const key = current.join(',');
     const known = memo.get(key);
     if (known) return known;
 
-    // O una unidad del primer tipo queda a precio normal, o entra en alguna promoción.
-    const skipped = [...left];
+    // O una unidad del primer tipo queda por fuera, o entra en alguna promoción.
+    const skipped = [...current];
     skipped[first]--;
     let best = search(skipped);
-    for (const bundle of byKind[first]) {
-      if (!fits(bundle.take, left)) continue;
-      const rest = [...left];
-      consume(rest, bundle.take);
+    for (const option of byKind[first]) {
+      if (!fits(option.cost, current)) continue;
+      const rest = [...current];
+      consume(rest, option.cost);
       const sub = search(rest);
-      if (bundle.saving + sub.saving > best.saving) {
-        best = { saving: bundle.saving + sub.saving, chosen: [bundle, ...sub.chosen] };
-      }
+      const score = option.score.map((n, i) => n + sub.score[i]);
+      if (compare(score, best.score) > 0) best = { score, chosen: [option.bundle, ...sub.chosen] };
     }
     memo.set(key, best);
     return best;
   };
-  return search(counts).chosen;
+  return search(left).chosen;
+}
+
+/**
+ * Reconstruye una promoción ya aplicada solo con las unidades que tenía registradas,
+ * buscando conservar el máximo de unidades y aplicaciones (hasta `times`) y luego de ahorro.
+ */
+function rebuildLocked(rule: AppliedPromotion, kinds: Kind[], counts: number[]): Bundle[] {
+  const budget = new Map(rule.units.map((u) => [unitKey(String(u.recipeId), u.variantSize), u.quantity]));
+  const keys = [...budget.keys()];
+  const keyOf = kinds.map((kind) => unitKey(kind.recipeId, kind.variantSize));
+  const capped = counts.map((n, k) => Math.min(n, budget.get(keyOf[k]) ?? 0));
+
+  // Además de las unidades, limitan lo registrado por receta y tamaño y el número de veces.
+  const options = bundlesFor(rule, kinds, capped).map((bundle) => ({
+    bundle,
+    cost: [
+      ...bundle.take,
+      ...keys.map((key) => bundle.take.reduce((acc, n, k) => (keyOf[k] === key ? acc + n : acc), 0)),
+      1,
+    ],
+    score: [bundle.take.reduce((a, b) => a + b, 0), 1, bundle.saving],
+  }));
+  return bestCombination(options, [...capped, ...budget.values(), rule.times], kinds.length);
 }
 
 /** Reparte `amount` en proporción al precio, por mayores restos; la suma es exacta. */
@@ -191,9 +186,16 @@ export function applyPromotions<T extends EngineItem>(input: {
   const kinds = [...byKey.values()];
   const counts = kinds.map((k) => k.lines.reduce((acc, i) => acc + items[i].quantity, 0));
 
-  const lockedBundles = rebuildLocked(allowed(input.locked), kinds, counts);
+  const lockedBundles = allowed(input.locked).flatMap((rule) => {
+    const bundles = rebuildLocked(rule, kinds, counts);
+    bundles.forEach((bundle) => consume(counts, bundle.take));
+    return bundles;
+  });
   const activeBundles = bestCombination(
-    allowed(input.active).flatMap((rule) => bundlesFor(rule, kinds, counts)), counts);
+    allowed(input.active)
+      .flatMap((rule) => bundlesFor(rule, kinds, counts))
+      .map((bundle) => ({ bundle, cost: bundle.take, score: [bundle.saving] })),
+    counts, kinds.length);
 
   const discounts = items.map(() => 0);
   const freeUnits = kinds.map((k) => k.lines.flatMap((i) => Array<number>(items[i].quantity).fill(i)));
