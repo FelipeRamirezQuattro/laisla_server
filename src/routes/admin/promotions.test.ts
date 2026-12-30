@@ -4,6 +4,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../../config/env';
 import { authMiddleware } from '../../middleware/auth';
+import Recipe from '../../costs/models/Recipe';
 import Order from '../../models/Order';
 import Promotion from '../../models/Promotion';
 import { todayBogota } from '../../utils/promotions/rules';
@@ -13,6 +14,7 @@ import promotions from './promotions';
 vi.mock('../../models/Promotion', () => ({
   default: { find: vi.fn(), findById: vi.fn(), create: vi.fn() },
 }));
+vi.mock('../../costs/models/Recipe', () => ({ default: { find: vi.fn() } }));
 vi.mock('../../models/Order', () => ({ default: { find: vi.fn(), aggregate: vi.fn() } }));
 
 const app = express();
@@ -75,6 +77,7 @@ beforeEach(() => {
   current = fakeDoc();
   vi.mocked(Promotion.findById).mockResolvedValue(current as never);
   vi.mocked(Order.find).mockReturnValue(query([]));
+  vi.mocked(Recipe.find).mockReturnValue(query([{ _id: A }, { _id: B }]));
 });
 
 describe('administrar promociones', () => {
@@ -110,6 +113,20 @@ describe('administrar promociones', () => {
     expect(response.status).toBe(409);
     expect(response.body).toEqual(blocked);
     expect(Order.find).toHaveBeenCalledWith({ status: { $nin: ['billed', 'cancelled'] }, 'promotions.promotionId': ID });
+    expect(current.save).not.toHaveBeenCalled();
+    expect(current.deleteOne).not.toHaveBeenCalled();
+  });
+
+  const upper = `/admin/promotions/${ID.toUpperCase()}`;
+  it.each([
+    ['PATCH active:false', () => request(app).patch(`${upper}/active`).set(admin()).send({ active: false })],
+    ['PUT', () => request(app).put(upper).set(admin()).send(input)],
+    ['DELETE', () => request(app).delete(upper).set(admin())],
+  ] as const)('%s con el id en mayúsculas también se bloquea', async (_name, send) => {
+    // Como Mongo: la comparación con el id guardado distingue mayúsculas.
+    vi.mocked(Order.find).mockImplementation(((filter: Record<string, unknown>) =>
+      query(filter['promotions.promotionId'] === ID ? openOrders : [])) as never);
+    expect((await send()).status).toBe(409);
     expect(current.save).not.toHaveBeenCalled();
     expect(current.deleteOne).not.toHaveBeenCalled();
   });
@@ -178,6 +195,24 @@ describe('torta del día', () => {
     const pipeline = vi.mocked(Order.aggregate).mock.calls[0][0] as unknown as Record<string, unknown>[];
     expect(pipeline[0]).toMatchObject({ $match: { closedAt: { $gte: localDaysAgo(7) } } });
     expect(pipeline).toContainEqual({ $match: { 'items.complimentary': { $ne: true } } });
+  });
+
+  it('no sugiere recetas borradas o que ya no se venden', async () => {
+    vi.mocked(Recipe.find).mockReturnValue(query([{ _id: A }]));
+    vi.mocked(Order.aggregate).mockResolvedValue([{ _id: { recipeId: A }, quantity: 4 }]);
+    const response = await request(app).get(`${url}/daily-suggestion`).set(admin());
+    expect(response.body).toEqual({ recipeId: A });
+    expect(Recipe.find).toHaveBeenCalledWith({
+      _id: { $in: [A, B] }, active: true, isProduct: true, isSubRecipe: false,
+    });
+  });
+
+  it('sin candidatas a la venta responde 409 con el motivo', async () => {
+    vi.mocked(Recipe.find).mockReturnValue(query([]));
+    vi.mocked(Order.aggregate).mockResolvedValue([]);
+    const response = await request(app).get(`${url}/daily-suggestion`).set(admin());
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({ error: 'Ninguna de las tortas candidatas está disponible' });
   });
 
   it('guarda la torta elegida con el día de hoy', async () => {

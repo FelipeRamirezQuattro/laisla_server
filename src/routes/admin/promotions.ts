@@ -1,5 +1,6 @@
 import { RequestHandler, Response, Router } from 'express';
 import { isValidObjectId } from 'mongoose';
+import Recipe from '../../costs/models/Recipe';
 import Order from '../../models/Order';
 import Promotion, { IPromotion } from '../../models/Promotion';
 import { requireRole } from '../../middleware/requireRole';
@@ -74,7 +75,7 @@ router.put('/:id', handle('Error al actualizar la promoción', async (req, res) 
   const input = validatePromotionInput(req.body);
   if (!input.ok) { res.status(400).json({ error: input.error }); return; }
   const promotion = await findPromotion(req.params.id, res);
-  if (!promotion || await blockedByOpenOrders(req.params.id, res)) return;
+  if (!promotion || await blockedByOpenOrders(String(promotion._id), res)) return;
 
   const { kind, groups } = input.value;
   const pick = promotion.dailyPick;
@@ -88,7 +89,7 @@ router.patch('/:id/active', handle('Error al cambiar el estado de la promoción'
   const active: unknown = req.body?.active;
   if (typeof active !== 'boolean') { res.status(400).json({ error: 'El estado activo no es válido' }); return; }
   const promotion = await findPromotion(req.params.id, res);
-  if (!promotion || (!active && await blockedByOpenOrders(req.params.id, res))) return;
+  if (!promotion || (!active && await blockedByOpenOrders(String(promotion._id), res))) return;
   promotion.set({ active });
   await promotion.save();
   res.json(promotion);
@@ -96,7 +97,7 @@ router.patch('/:id/active', handle('Error al cambiar el estado de la promoción'
 
 router.delete('/:id', handle('Error al eliminar la promoción', async (req, res) => {
   const promotion = await findPromotion(req.params.id, res);
-  if (!promotion || await blockedByOpenOrders(req.params.id, res)) return;
+  if (!promotion || await blockedByOpenOrders(String(promotion._id), res)) return;
   await promotion.deleteOne();
   res.status(204).end();
 }));
@@ -104,6 +105,17 @@ router.delete('/:id', handle('Error al eliminar la promoción', async (req, res)
 router.get('/:id/daily-suggestion', handle('Error al sugerir la torta del día', async (req, res) => {
   const promotion = await findDailyPromotion(req.params.id, res);
   if (!promotion) return;
+  // Mismo filtro que la pantalla de pedidos: solo se sugiere lo que se puede vender.
+  const { options } = promotion.groups[0];
+  const sellable = await Recipe.find({
+    _id: { $in: options.map((o) => String(o.recipeId)) }, active: true, isProduct: true, isSubRecipe: false,
+  }).select('_id').lean();
+  const sellableIds = new Set(sellable.map((recipe) => String(recipe._id)));
+  const candidates = options.filter((o) => sellableIds.has(String(o.recipeId)));
+  if (!candidates.length) {
+    res.status(409).json({ error: 'Ninguna de las tortas candidatas está disponible' });
+    return;
+  }
   const sales = await Order.aggregate<{ _id: { recipeId: unknown; variantSize?: string }; quantity: number }>([
     { $match: getBilledOrderMatch({ start: localDaysAgo(7) }) },
     { $unwind: '$items' },
@@ -116,7 +128,7 @@ router.get('/:id/daily-suggestion', handle('Error al sugerir la torta del día',
     },
   ]);
   const { recipeId, variantSize } = suggestCandidate(
-    promotion.groups[0].options,
+    candidates,
     sales.map((s) => ({ recipeId: String(s._id.recipeId), variantSize: s._id.variantSize || '', quantity: s.quantity })),
   );
   res.json({ recipeId, ...(variantSize ? { variantSize } : {}) });
