@@ -9,6 +9,7 @@ import {
   deliverOrder,
   getOrderTimingStats,
   deleteOrders,
+  previewPromotions,
 } from '../../controllers/orderController';
 import { assignOrderShift, updateOrderPayments } from '../../caja/controllers/cashShiftController';
 import { orderValidators, handleValidationErrors } from '../../middleware/validators';
@@ -19,6 +20,7 @@ router.get('/', getOrders);
 router.get('/stats/timing', getOrderTimingStats);
 router.get('/:id', getOrder);
 router.post('/', orderValidators, handleValidationErrors, createOrder);
+router.post('/preview-promotions', previewPromotions);
 router.put('/:id', updateOrder);
 router.patch('/:id/deliver', deliverOrder);
 router.patch('/:id/close', closeOrder);

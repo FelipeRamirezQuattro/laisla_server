@@ -15,7 +15,9 @@ import FiscalDocument from '../fiscal/models/FiscalDocument';
 import { isAdminRole } from '../caja/services/CashShiftService';
 import { resolveOrderShiftId } from '../caja/services/CashShiftService';
 import { validatePayments, derivePaymentMethod, getOrderPayments } from '../utils/orderPayments';
-import { normalizeOrderItems } from '../utils/orderItems';
+import { normalizeOrderItems, type NormalizeItemsResult, type OrderItemInput } from '../utils/orderItems';
+import { priceOrder } from '../services/orderPricing';
+import type { EngineItem } from '../utils/promotions/engine';
 
 function getPagination(query: Record<string, string | string[] | undefined>) {
   const page = parseInt(String(query.page || '1'), 10);
@@ -24,9 +26,34 @@ function getPagination(query: Record<string, string | string[] | undefined>) {
   return { page, limit, skip };
 }
 
-function calcTotal(items: Array<{ quantity: number; unitPrice: number }>) {
-  return items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+const MAX_ITEM_QUANTITY = 500;
+
+type PricedItem = OrderItemInput & EngineItem;
+
+// Valida las líneas que envía el navegador antes de calcular precios con ellas.
+function prepareItems(rawItems: unknown, userId: string): NormalizeItemsResult<PricedItem> {
+  if (!Array.isArray(rawItems) || rawItems.some((item) => !item || typeof item !== 'object')) {
+    return { ok: false, error: 'La lista de productos no es válida' };
+  }
+  const validQuantity = ({ quantity }: PricedItem) =>
+    Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_ITEM_QUANTITY;
+  if (!rawItems.every(validQuantity)) {
+    return { ok: false, error: `La cantidad de cada producto debe ser un entero entre 1 y ${MAX_ITEM_QUANTITY}` };
+  }
+  const normalized = normalizeOrderItems(rawItems as PricedItem[], userId);
+  if (normalized.ok && !normalized.items.every((i) => Number.isFinite(i.unitPrice) && i.unitPrice >= 0)) {
+    return { ok: false, error: 'El precio de cada producto debe ser un número válido' };
+  }
+  return normalized;
 }
+
+const isIdList = (value: unknown): value is string[] | undefined =>
+  value === undefined || (Array.isArray(value) && value.every((id) => typeof id === 'string'));
+
+const INVALID_EXCLUDED = 'La lista de promociones quitadas no es válida';
+
+const excludedIdsOf = (order?: { excludedPromotions?: Array<{ promotionId: string }> }) =>
+  (order?.excludedPromotions ?? []).map((p) => p.promotionId);
 
 function pushStatus(order: any, status: string, by?: string, notes = '') {
   const last = order.statusHistory?.[order.statusHistory.length - 1];
@@ -102,20 +129,20 @@ export async function getOrder(req: Request, res: Response): Promise<void> {
 
 export async function createOrder(req: AuthRequest, res: Response): Promise<void> {
   try {
-    const { tableId, clientId, items: rawItems, notes, serviceDate } = req.body;
-    const normalizedItems = normalizeOrderItems(rawItems, req.user!.id);
-    if (!normalizedItems.ok) { res.status(400).json({ error: normalizedItems.error }); return; }
-    const items = normalizedItems.items;
-    const subtotal = calcTotal(items);
+    const { tableId, clientId, items: rawItems, notes, serviceDate, excludedPromotionIds } = req.body;
+    const prepared = prepareItems(rawItems, req.user!.id);
+    if (!prepared.ok) { res.status(400).json({ error: prepared.error }); return; }
+    if (!isIdList(excludedPromotionIds)) { res.status(400).json({ error: INVALID_EXCLUDED }); return; }
+    const price = await priceOrder({
+      items: prepared.items, excludedIds: excludedPromotionIds ?? [], userId: req.user!.id,
+    });
     const isWalkIn = !tableId || tableId === 'walk-in';
 
     const order = await Order.create({
       tableId: isWalkIn ? null : tableId,
       orderType: isWalkIn ? 'walk-in' : 'table',
       clientId: clientId || null,
-      items,
-      subtotal,
-      total: subtotal,
+      ...price,
       notes,
       createdBy: req.user!.id,
       serviceDate: serviceDate ? new Date(serviceDate) : new Date(),
@@ -146,7 +173,7 @@ export async function createOrder(req: AuthRequest, res: Response): Promise<void
 
 export async function updateOrder(req: AuthRequest, res: Response): Promise<void> {
   try {
-    const { tableId, items, status, notes, serviceDate } = req.body;
+    const { tableId, items, status, notes, serviceDate, excludedPromotionIds } = req.body;
     const order = await Order.findById(req.params.id);
     if (!order) { res.status(404).json({ error: 'Pedido no encontrado' }); return; }
     // Un pedido entregado todavía se puede editar; solo se bloquea al
@@ -156,13 +183,18 @@ export async function updateOrder(req: AuthRequest, res: Response): Promise<void
       return;
     }
 
-    if (items) {
-      const normalizedItems = normalizeOrderItems(items, req.user!.id);
-      if (!normalizedItems.ok) { res.status(400).json({ error: normalizedItems.error }); return; }
-      const subtotal = calcTotal(normalizedItems.items);
-      order.items = normalizedItems.items as any;
-      order.subtotal = subtotal;
-      order.total = subtotal;
+    if (items || excludedPromotionIds !== undefined) {
+      const prepared = items ? prepareItems(items, req.user!.id) : undefined;
+      if (prepared && !prepared.ok) { res.status(400).json({ error: prepared.error }); return; }
+      if (!isIdList(excludedPromotionIds)) { res.status(400).json({ error: INVALID_EXCLUDED }); return; }
+      const previous = order.toObject() as any;
+      const price = await priceOrder({
+        items: prepared?.items ?? previous.items,
+        excludedIds: excludedPromotionIds ?? excludedIdsOf(previous),
+        userId: req.user!.id,
+        previous,
+      });
+      order.set(price);
     }
     let justEnteredInProgress = false;
     if (status !== undefined && status !== order.status) {
@@ -196,6 +228,37 @@ export async function updateOrder(req: AuthRequest, res: Response): Promise<void
     res.json(order);
   } catch {
     res.status(500).json({ error: 'Error al actualizar pedido' });
+  }
+}
+
+// Lo que se guardaría con estos productos, sin guardar: el carrito muestra esto antes de confirmar.
+export async function previewPromotions(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const { orderId, items, excludedPromotionIds } = req.body;
+    const prepared = prepareItems(items, req.user!.id);
+    if (!prepared.ok) { res.status(400).json({ error: prepared.error }); return; }
+    if (prepared.items.length === 0) { res.status(400).json({ error: 'Se requiere al menos un producto' }); return; }
+    if (!isIdList(excludedPromotionIds)) { res.status(400).json({ error: INVALID_EXCLUDED }); return; }
+
+    let previous: any;
+    if (orderId) {
+      if (!mongoose.isValidObjectId(orderId)) { res.status(400).json({ error: 'Pedido inválido' }); return; }
+      previous = await Order.findById(orderId).lean();
+      if (!previous) { res.status(404).json({ error: 'Pedido no encontrado' }); return; }
+      if (['billed', 'cancelled'].includes(previous.status)) {
+        res.status(400).json({ error: 'No se puede editar un pedido facturado o cancelado' });
+        return;
+      }
+    }
+
+    res.json(await priceOrder({
+      items: prepared.items,
+      excludedIds: excludedPromotionIds ?? excludedIdsOf(previous),
+      userId: req.user!.id,
+      previous,
+    }));
+  } catch {
+    res.status(500).json({ error: 'Error al calcular las promociones' });
   }
 }
 
