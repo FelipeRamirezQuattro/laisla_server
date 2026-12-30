@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import Event from '../../models/Event';
+import { formatInTimeZone } from 'date-fns-tz';
+import { TZ } from '../../utils/timezone';
 
 const router = Router();
 
@@ -8,7 +10,9 @@ router.get('/', async (req, res) => {
     const { type } = req.query as Record<string, string>;
     const filter: Record<string, unknown> = {
       isPublished: true,
-      date: { $gte: new Date() },
+      // La fecha se guarda como medianoche UTC del día del evento: se compara por día
+      // de Colombia para que los eventos de hoy sigan visibles.
+      date: { $gte: new Date(formatInTimeZone(new Date(), TZ, 'yyyy-MM-dd')) },
       status: { $nin: ['cancelled', 'completed'] },
     };
     if (type) filter.type = type;
