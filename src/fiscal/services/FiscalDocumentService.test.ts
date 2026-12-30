@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clientToMapperCustomer, orderToMapperOrder } from './FiscalDocumentService';
+import { buildFiscalPayload } from './FiscalPayloadMapper';
 
 describe('clientToMapperCustomer', () => {
   it('returns null when there is no client', () => {
@@ -49,5 +50,36 @@ describe('orderToMapperOrder', () => {
       paymentMethod: 'cash',
       items: [{ productName: 'Café', quantity: 1, unitPrice: 1000, taxType: 'IVA_19', taxRate: 0.19, taxAmount: 190 }],
     });
+  });
+});
+
+describe('orderToMapperOrder — discounted lines', () => {
+  const order = {
+    _id: { toString: () => 'order-2' },
+    subtotal: 26000,
+    total: 22000,
+    paymentMethod: 'cash' as const,
+    items: [
+      {
+        productName: 'Isla Morena', quantity: 2, unitPrice: 13000, discountAmount: 4000,
+        taxType: 'IVA_19' as const, taxRate: 0.19, taxAmount: 1756,
+      },
+    ],
+  };
+
+  it('sends the net unit price', () => {
+    expect(orderToMapperOrder(order).items[0].unitPrice).toBe(11000);
+  });
+
+  it('keeps the fiscal subtotal plus taxes equal to the discounted total', () => {
+    const payload = buildFiscalPayload({
+      order: orderToMapperOrder(order),
+      config: {
+        environment: 'HABILITACION',
+        issuer: { ivaResponsible: true, consumptionTaxResponsible: false },
+      } as Parameters<typeof buildFiscalPayload>[0]['config'],
+    });
+    const taxes = payload.taxSummary.reduce((sum, group) => sum + group.taxAmount, 0);
+    expect(payload.subtotal + taxes).toBe(22000);
   });
 });

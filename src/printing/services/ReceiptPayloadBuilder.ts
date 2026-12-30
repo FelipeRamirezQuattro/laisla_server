@@ -14,6 +14,8 @@ export interface ReceiptOrderItemInput {
 export interface ReceiptOrderInput {
   _id: { toString(): string };
   items: ReceiptOrderItemInput[];
+  // Cada una se imprime como una línea negativa: el programa de impresión no cambia.
+  promotions?: Array<{ name: string; amount: number }>;
   subtotal: number;
   total: number;
   paymentMethod?: PaymentMethod;
@@ -194,7 +196,7 @@ export function buildReceiptPayload(input: {
       ? `${fiscalDocument.prefix}${fiscalDocument.number}`
       : order._id.toString().slice(-8).toUpperCase();
 
-  const items = order.items.map((item) => ({
+  const productLines: ReceiptPayloadItem[] = order.items.map((item) => ({
     productName: item.productName,
     variantSize: item.variantSize,
     quantity: item.quantity,
@@ -203,7 +205,17 @@ export function buildReceiptPayload(input: {
     ...(item.complimentary ? { complimentary: true, originalUnitPrice: item.originalUnitPrice } : {}),
   }));
 
-  const subtotal = fiscalDocument?.totalsSnapshot.subtotal ?? order.subtotal;
+  const promotions = order.promotions ?? [];
+  const promotionLines: ReceiptPayloadItem[] = promotions.map(({ name, amount }) => ({
+    productName: /^promo/i.test(name) ? name : `Promo ${name}`,
+    quantity: 1,
+    unitPrice: -amount,
+    total: -amount,
+  }));
+  const items = [...productLines, ...promotionLines];
+
+  // Con promociones las líneas negativas ya descuentan, así que el subtotal es el valor neto.
+  const subtotal = fiscalDocument?.totalsSnapshot.subtotal ?? (promotions.length ? order.total : order.subtotal);
   const total = fiscalDocument?.totalsSnapshot.total ?? order.total;
   const taxSummary = fiscalDocument?.totalsSnapshot.taxSummary ?? [];
 

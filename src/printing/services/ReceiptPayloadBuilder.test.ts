@@ -222,3 +222,50 @@ describe('buildTestPrintPayload', () => {
     expect(payload.connectionLabel).toBe('\\\\.\\COM3');
   });
 });
+
+describe('buildReceiptPayload — with promotions', () => {
+  const promoOrder = {
+    ...baseOrder,
+    items: [{ productName: 'Isla Morena', quantity: 2, unitPrice: 13000, discountAmount: 4000 }],
+    promotions: [{ name: '2x Isla Morena', amount: 4000 }],
+    subtotal: 26000,
+    total: 22000,
+  };
+  const build = (order: Parameters<typeof buildReceiptPayload>[0]['order']) =>
+    buildReceiptPayload({ order, table: { isWalkIn: true }, printConfig });
+
+  it('adds a negative line after the products and shows the discounted subtotal', () => {
+    const payload = build(promoOrder);
+
+    expect(payload.items).toEqual([
+      { productName: 'Isla Morena', variantSize: undefined, quantity: 2, unitPrice: 13000, total: 26000 },
+      { productName: 'Promo 2x Isla Morena', quantity: 1, unitPrice: -4000, total: -4000 },
+    ]);
+    expect(payload.subtotal).toBe(22000);
+    expect(payload.total).toBe(22000);
+  });
+
+  it('does not repeat "Promo" when the name already starts with it', () => {
+    const payload = build({ ...promoOrder, promotions: [{ name: 'Promo del día', amount: 4000 }] });
+    expect(payload.items[1].productName).toBe('Promo del día');
+  });
+
+  it('leaves the payload unchanged for orders without promotions', () => {
+    expect(build({ ...baseOrder, promotions: [] })).toEqual(build(baseOrder));
+  });
+
+  it('keeps the fiscal document subtotal when there is one', () => {
+    const payload = buildReceiptPayload({
+      order: promoOrder,
+      table: { isWalkIn: true },
+      printConfig,
+      fiscalDocument: {
+        type: 'DEE_POS',
+        status: 'ACCEPTED',
+        issuerSnapshot: { businessName: 'La Isla', idNumber: '1' },
+        totalsSnapshot: { subtotal: 18487, total: 22000, taxSummary: [] },
+      },
+    });
+    expect(payload.subtotal).toBe(18487);
+  });
+});

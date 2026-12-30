@@ -67,3 +67,13 @@ describe('buildOrderReceiptEmailContext', () => {
     expect(context.paymentMethodLabel).toBe(label);
   });
 });
+
+describe('buildOrderReceiptEmailContext — promotion lines', () => {
+  it('formats the promotion row as a negative amount', () => {
+    const context = buildOrderReceiptEmailContext({
+      ...basePayload,
+      items: [{ productName: 'Promo 2x Isla Morena', quantity: 1, unitPrice: -4000, total: -4000 }],
+    });
+    expect(context.items[0]).toEqual({ name: 'Promo 2x Isla Morena', detail: '1 x -$4.000', total: '-$4.000' });
+  });
+});

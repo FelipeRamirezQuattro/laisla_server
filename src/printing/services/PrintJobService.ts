@@ -106,6 +106,7 @@ export async function createReceiptJobIfNeeded(
     order: {
       _id: order._id,
       items: order.items,
+      promotions: order.promotions,
       subtotal: order.subtotal,
       total: order.total,
       paymentMethod: getPrimaryPaymentMethod(order),
@@ -147,6 +148,7 @@ export async function createReceiptJobForFiscalDocument(
     order: {
       _id: order._id,
       items: order.items,
+      promotions: order.promotions,
       subtotal: order.subtotal,
       total: order.total,
       paymentMethod: getPrimaryPaymentMethod(order),
@@ -223,6 +225,7 @@ export async function buildReceiptPayloadForOrder(
     order: {
       _id: order._id,
       items: order.items,
+      promotions: order.promotions,
       subtotal: order.subtotal,
       total: order.total,
       paymentMethod: getPrimaryPaymentMethod(order),

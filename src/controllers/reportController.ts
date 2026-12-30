@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { localStartOfDay, localEndOfDay, parseLocalDateInput, TZ } from '../utils/timezone';
 import { formatInTimeZone } from 'date-fns-tz';
 import { getBilledOrderMatch } from '../utils/orderQueries';
+import { LINE_REVENUE } from '../utils/lineRevenue';
 import Recipe from '../costs/models/Recipe';
 import { buildSalesTrends, listDates } from '../utils/salesTrends';
 import { buildMonthlySeries, lastMonths, summarizeVolume } from '../utils/ordersSummary';
@@ -77,7 +78,7 @@ export async function getProductsReport(req: Request, res: Response): Promise<vo
           _id: '$items.productId',
           productName: { $first: '$items.productName' },
           totalQuantity: { $sum: '$items.quantity' },
-          totalRevenue: { $sum: { $multiply: ['$items.quantity', '$items.unitPrice'] } },
+          totalRevenue: { $sum: LINE_REVENUE },
         },
       },
       { $sort: { totalQuantity: -1 } },
@@ -100,7 +101,7 @@ export async function getProductsReport(req: Request, res: Response): Promise<vo
       {
         $group: {
           _id: '$product.category',
-          revenue: { $sum: { $multiply: ['$items.quantity', '$items.unitPrice'] } },
+          revenue: { $sum: LINE_REVENUE },
         },
       },
     ]);
@@ -217,7 +218,7 @@ export async function getSalesTrendsReport(req: Request, res: Response): Promise
       : [];
     const sums = {
       units: { $sum: '$items.quantity' },
-      revenue: { $sum: { $multiply: ['$items.quantity', '$items.unitPrice'] } },
+      revenue: { $sum: LINE_REVENUE },
     };
 
     const [facets, productRows] = await Promise.all([

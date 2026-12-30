@@ -24,6 +24,7 @@ interface OrderItemLike {
   productName: string;
   quantity: number;
   unitPrice: number;
+  discountAmount?: number;
   taxType?: MapperOrderItem['taxType'];
   taxRate?: number;
   taxAmount?: number;
@@ -69,7 +70,10 @@ export function orderToMapperOrder(order: OrderLike): MapperOrder {
     items: order.items.map((item) => ({
       productName: item.productName,
       quantity: item.quantity,
-      unitPrice: item.unitPrice,
+      // El proveedor aún no define un campo de descuento: la línea viaja con su valor neto.
+      unitPrice: item.discountAmount
+        ? (item.unitPrice * item.quantity - item.discountAmount) / item.quantity
+        : item.unitPrice,
       taxType: item.taxType ?? 'NONE',
       taxRate: item.taxRate ?? 0,
       taxAmount: item.taxAmount ?? 0,

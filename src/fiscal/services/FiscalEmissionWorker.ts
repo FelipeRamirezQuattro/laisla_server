@@ -5,6 +5,7 @@ import type { IFiscalDocument } from '../models/FiscalDocument';
 import { MAX_FISCAL_ATTEMPTS, calculateNextAttemptAt } from './FiscalBackoff';
 import { buildEmissionRequestFromDocument } from './FiscalEmissionRequestBuilder';
 import { reserveNextNumber } from './FiscalNumberingService';
+import { orderToMapperOrder } from './FiscalDocumentService';
 import { getProvider } from '../providers/getProvider';
 import type { ElectronicInvoicingProvider, FiscalEmissionResult, FiscalReferencedDocument } from '../providers/ElectronicInvoicingProvider';
 import { getPrimaryPaymentMethod } from '../../utils/orderPayments';
@@ -116,14 +117,7 @@ export async function processNextFiscalDocument(): Promise<boolean> {
         idempotencyKey: document.idempotencyKey,
         createdAt: document.createdAt,
       },
-      items: order.items.map((item) => ({
-        productName: item.productName,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        taxType: item.taxType ?? 'NONE',
-        taxRate: item.taxRate ?? 0,
-        taxAmount: item.taxAmount ?? 0,
-      })),
+      items: orderToMapperOrder(order).items,
       paymentMethod: getPrimaryPaymentMethod(order) ?? 'cash',
       environment: config.environment,
       referencedDocument,
