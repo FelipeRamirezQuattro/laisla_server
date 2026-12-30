@@ -14,3 +14,14 @@ export function orderDayFilter(day: string) {
     ],
   };
 }
+
+/**
+ * Reservas entre dos días (`YYYY-MM-DD`). La web las guarda a las 00:00Z y el
+ * administrador a las 05:00Z: el día UTC cubre ambas formas, el de Colombia no.
+ */
+export function reservationDayRange(from?: string, to?: string) {
+  return {
+    ...(from && { $gte: new Date(`${from.slice(0, 10)}T00:00:00.000Z`) }),
+    ...(to && { $lte: new Date(`${to.slice(0, 10)}T23:59:59.999Z`) }),
+  };
+}

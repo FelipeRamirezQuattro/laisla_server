@@ -3,8 +3,8 @@ import Reservation from '../models/Reservation';
 import Table from '../models/Table';
 import Order from '../models/Order';
 import { sendReservationReceivedEmail, sendReservationConfirmedEmail } from '../services/emailService';
-import { localEndOfDay, localStartOfDay, parseLocalDateInput } from '../utils/timezone';
-import { orderDayFilter } from '../utils/orderDay';
+import { parseLocalDateInput } from '../utils/timezone';
+import { orderDayFilter, reservationDayRange } from '../utils/orderDay';
 
 function getPagination(query: Record<string, string | string[] | undefined>) {
   const page = parseInt(String(query.page || '1'), 10);
@@ -30,10 +30,7 @@ export async function getReservations(req: Request, res: Response): Promise<void
     const filter: Record<string, unknown> = {};
     if (status) filter.status = status;
     if (dateFrom || dateTo) {
-      const dateFilter: Record<string, Date> = {};
-      if (dateFrom) dateFilter.$gte = localStartOfDay(parseLocalDateInput(dateFrom));
-      if (dateTo) dateFilter.$lte = localEndOfDay(parseLocalDateInput(dateTo));
-      filter.date = dateFilter;
+      filter.date = reservationDayRange(dateFrom, dateTo);
     }
     if (type === 'event') {
       filter.eventId = { $exists: true, $ne: null };
@@ -60,18 +57,17 @@ export async function createAdminReservation(req: Request, res: Response): Promi
     if (tableId) {
       const table = await Table.findById(tableId).lean();
       if (!table) { res.status(404).json({ error: 'Mesa no encontrada' }); return; }
-      const start = localStartOfDay(reservationDate);
-      const end = localEndOfDay(reservationDate);
+      const day = reservationDate.toISOString().slice(0, 10);
       const [activeOrder, activeReservation] = await Promise.all([
         Order.findOne({
           tableId,
           status: { $nin: ['billed', 'cancelled'] },
-          ...orderDayFilter(reservationDate.toISOString().slice(0, 10)),
+          ...orderDayFilter(day),
         }).lean(),
         Reservation.findOne({
           tableId,
           status: { $in: ['pending', 'confirmed'] },
-          date: { $gte: start, $lte: end },
+          date: reservationDayRange(day, day),
           timeSlot: reservationTimeSlot,
         }).lean(),
       ]);
@@ -140,19 +136,18 @@ export async function createPublicReservation(req: Request, res: Response): Prom
 }
 
 async function tableIsAvailable(tableId: string, reservation: any): Promise<boolean> {
-  const start = localStartOfDay(reservation.date);
-  const end = localEndOfDay(reservation.date);
+  const day: string = reservation.date.toISOString().slice(0, 10);
   const [activeOrder, activeReservation] = await Promise.all([
     Order.findOne({
       tableId,
       status: { $nin: ['billed', 'cancelled'] },
-      ...orderDayFilter(reservation.date.toISOString().slice(0, 10)),
+      ...orderDayFilter(day),
     }).lean(),
     Reservation.findOne({
       _id: { $ne: reservation._id },
       tableId,
       status: { $in: ['pending', 'confirmed'] },
-      date: { $gte: start, $lte: end },
+      date: reservationDayRange(day, day),
       timeSlot: reservation.timeSlot,
     }).lean(),
   ]);

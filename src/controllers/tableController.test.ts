@@ -138,3 +138,24 @@ describe('orden de las mesas', () => {
     expect(createTableDoc).toHaveBeenCalledWith({ name: 'Mesa 9', orden: 5 });
   });
 });
+
+describe('reservas web en las mesas', () => {
+  it('busca la reserva en el día elegido, no en el anterior', async () => {
+    const tableQuery: any = { lean: vi.fn().mockResolvedValue([]) };
+    tableQuery.sort = () => tableQuery;
+    tableQuery.collation = () => tableQuery;
+    const related: any = { lean: vi.fn().mockResolvedValue([]) };
+    related.select = () => related;
+    findTables.mockReturnValue(tableQuery);
+    findOrders.mockReturnValue(related);
+    findReservations.mockReset();
+    findReservations.mockReturnValue(related);
+
+    await getTables({ query: { date: '2026-12-29' } } as unknown as Request, responseMock());
+
+    expect(findReservations.mock.calls[0][0].date).toEqual({
+      $gte: new Date('2026-12-29T00:00:00.000Z'),
+      $lte: new Date('2026-12-29T23:59:59.999Z'),
+    });
+  });
+});

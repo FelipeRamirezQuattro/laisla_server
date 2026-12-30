@@ -4,8 +4,7 @@ import Table from '../models/Table';
 import TableZone, { DEFAULT_TABLE_ZONES } from '../models/TableZone';
 import Order from '../models/Order';
 import Reservation from '../models/Reservation';
-import { localEndOfDay, localStartOfDay, parseLocalDateInput } from '../utils/timezone';
-import { orderDayFilter } from '../utils/orderDay';
+import { orderDayFilter, reservationDayRange } from '../utils/orderDay';
 
 function zoneValueFromLabel(label: string): string {
   return label
@@ -122,9 +121,6 @@ export async function getTables(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const targetDate = parseLocalDateInput(date);
-    const start = localStartOfDay(targetDate);
-    const end = localEndOfDay(targetDate);
     const [orders, reservations] = await Promise.all([
       Order.find({
         tableId: { $ne: null },
@@ -134,7 +130,7 @@ export async function getTables(req: Request, res: Response): Promise<void> {
       Reservation.find({
         tableId: { $ne: null },
         status: { $in: ['pending', 'confirmed'] },
-        date: { $gte: start, $lte: end },
+        date: reservationDayRange(date, date),
         ...(timeSlot ? { timeSlot } : {}),
       }).select('_id tableId').lean(),
     ]);

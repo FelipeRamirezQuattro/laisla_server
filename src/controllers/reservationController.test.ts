@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
-import { createAdminReservation } from './reservationController';
+import { createAdminReservation, getReservations } from './reservationController';
 
 const {
   findTableById,
@@ -8,7 +8,11 @@ const {
   findReservation,
   createReservation,
   findReservationById,
+  findReservations,
+  countReservations,
 } = vi.hoisted(() => ({
+  findReservations: vi.fn(),
+  countReservations: vi.fn(),
   findTableById: vi.fn(),
   findOrder: vi.fn(),
   findReservation: vi.fn(),
@@ -29,6 +33,8 @@ vi.mock('../models/Reservation', () => ({
     findOne: findReservation,
     create: createReservation,
     findById: findReservationById,
+    find: findReservations,
+    countDocuments: countReservations,
   },
 }));
 
@@ -101,5 +107,36 @@ describe('createAdminReservation', () => {
     const range = findOrder.mock.calls[0][0].$or[0].serviceDate;
     expect(range.$gte).toEqual(new Date('2026-09-29'));
     expect(response.status).toHaveBeenCalledWith(409);
+  });
+
+  it('detecta una reserva web del mismo día y franja', async () => {
+    findTableById.mockReturnValue(leanResult({ _id: 'table-1' }));
+    findOrder.mockReturnValue(leanResult(null));
+    findReservation.mockReturnValue(leanResult({ _id: 'web' }));
+    const response = responseMock();
+
+    await createAdminReservation({
+      body: { tableId: 'table-1', clientName: 'QA', date: '2026-09-29' },
+    } as Request, response);
+
+    expect(findReservation.mock.calls[0][0].date.$gte).toEqual(new Date('2026-09-29T00:00:00.000Z'));
+    expect(response.status).toHaveBeenCalledWith(409);
+  });
+});
+
+describe('getReservations', () => {
+  it('filtra por día incluyendo las reservas web', async () => {
+    const chain: any = {};
+    for (const method of ['populate', 'skip', 'limit']) chain[method] = () => chain;
+    chain.sort = () => Promise.resolve([]);
+    findReservations.mockReturnValue(chain);
+    countReservations.mockResolvedValue(0);
+
+    await getReservations({ query: { dateFrom: '2026-09-29', dateTo: '2026-09-29' } } as unknown as Request, responseMock());
+
+    expect(findReservations.mock.calls[0][0].date).toEqual({
+      $gte: new Date('2026-09-29T00:00:00.000Z'),
+      $lte: new Date('2026-09-29T23:59:59.999Z'),
+    });
   });
 });
